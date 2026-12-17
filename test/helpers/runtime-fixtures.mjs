@@ -3,42 +3,12 @@ import { StateStore } from '../../src/state.mjs';
 import { InstallService } from '../../src/install/service.mjs';
 import { Supervisor } from '../../src/supervisor/index.mjs';
 import { createRedactor } from '../../src/secrets/redact.mjs';
-import { sha256 } from '../../src/sources/signatures.mjs';
-import { fixtureManifest, tarFixture, tempHub } from './fixtures.mjs';
+import { tempHub } from './fixtures.mjs';
+
+export { externalRelease } from './fixtures.mjs';
 
 export const platformAsset = process.platform + '-' + process.arch;
 export const assetFile = 'fixture-program';
-
-export function externalRelease(overrides, files, asset, buildSource = manifest => manifest) {
-  const tag = 'v1.0.0';
-  const repo = 'fixture-owner/fixture-app';
-  const source = { type: 'github', repo, tag };
-  const embedded = fixtureManifest(source, overrides);
-  const archive = tarFixture([
-    { path: 'tagged-source/agenthub.json', contents: JSON.stringify(buildSource(structuredClone(embedded))) },
-    ...Object.entries(files).map(([name, contents]) => ({ path: 'tagged-source/' + name, contents })),
-  ]);
-  const manifest = { ...embedded, source: { ...source, sha256: sha256(archive) } };
-  const release = { manifest, trust: 'community', sourceId: 'test-runtime' };
-  const calls = { asset: 0, source: 0, queries: [] };
-  const fetch = async (url, options) => {
-    if (url === 'https://codeload.github.com/' + repo + '/legacy.tar.gz/refs/tags/' + tag) {
-      calls.source++;
-      return new Response(archive);
-    }
-    if (asset && url === 'https://github.com/' + repo + '/releases/download/' + tag + '/' + asset.file) {
-      calls.asset++;
-      return new Response(asset.bytes);
-    }
-    if (url === 'https://api.osv.dev/v1/querybatch') {
-      const { queries } = JSON.parse(options.body);
-      calls.queries.push(...queries);
-      return Response.json({ results: queries.map(() => ({})) });
-    }
-    throw new Error('Unexpected fixture fetch ' + url);
-  };
-  return { release, fetch, calls };
-}
 
 export function lifecycle(executable, mode = 'background', before = []) {
   const argv = command => [executable, ...before, command, '{data}'];

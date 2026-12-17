@@ -7,12 +7,13 @@ import { inside } from '../install/tree.mjs';
 import { extractZip } from '../install/zip.mjs';
 
 export const BINARY_DIR = '.agenthub-bin';
+export const ASSET_UNAVAILABLE_NOTE = 'The native helper is not available on this platform.';
 
 export function binaryAsset(manifest, platform = process.platform, arch = process.arch) {
   const key = platform + '-' + arch;
-  const assets = manifest.runtime.assets;
-  if (!Object.hasOwn(assets, key)) throw new Error(`${manifest.name} has no binary release asset for ${key}.`);
-  return assets[key];
+  const { type, assets } = manifest.runtime ?? {};
+  if (assets && Object.hasOwn(assets, key)) return assets[key];
+  if (type === 'binary') throw new Error(`${manifest.name} has no binary release asset for ${key}.`);
 }
 
 export function binaryExecutable(app, asset) {

@@ -34,6 +34,7 @@ test('binary manifests declare tagged GitHub source and pinned platform files', 
       'darwin-arm64': { file: 'app.darwin', sha256: digest },
       'linux-arm64': { file: 'app.tgz', sha256: digest, archive: 'tar.gz', executable: 'bin/app' },
       'win32-x64': { file: 'app.zip', sha256: digest, archive: 'zip', executable: 'bin/app.exe' },
+      'win32-arm64': { file: 'app-arm64.zip', sha256: digest, archive: 'zip', executable: 'bin/app.exe' },
     }, attestation: source.repo },
   });
   manifest.run.start.argv = ['{binary}', '{data}'];
@@ -48,6 +49,36 @@ test('binary manifests declare tagged GitHub source and pinned platform files', 
     ['manifest.runtime.assets.linux-arm64', item => item.runtime.assets['linux-arm64'].executable = '../app'],
     ['manifest.runtime.attestation', item => item.runtime.attestation = 'other-owner/test-app'],
     ['manifest.source.type', item => item.source = { type: 'local', path: '/tmp/fixture' }],
+  ]) {
+    const changed = structuredClone(manifest);
+    mutate(changed);
+    refused(changed, field);
+  }
+});
+
+test('Node release assets use the binary format and require a matching tagged GitHub source', () => {
+  const manifest = fixtureManifest(source, {
+    compatibility: { agentHub: '>=0.2.49' },
+    runtime: { node: '>=22.13', install: 'npm-ci', attestation: source.repo, assets: {
+      'win32-arm64': { file: 'helper.zip', sha256: digest, archive: 'zip', executable: 'helper.exe' },
+    } },
+    permissions: { system: ['network'], processes: ['{app}/.agenthub-bin/helper.exe'] },
+  });
+  good(manifest);
+  good({ ...manifest, runtime: { ...manifest.runtime, type: 'node' } });
+  for (const [field, mutate] of [
+    ['manifest.runtime.assets', item => delete item.runtime.assets],
+    ['manifest.runtime.assets', item => item.runtime.assets = []],
+    ['manifest.runtime.assets', item => item.runtime.assets = {}],
+    ['manifest.runtime.assets.win32-ia32', item => item.runtime.assets['win32-ia32'] = item.runtime.assets['win32-arm64']],
+    ['manifest.runtime.assets.win32-arm64.file', item => item.runtime.assets['win32-arm64'].file = 'releases/helper.zip'],
+    ['manifest.runtime.assets.win32-arm64.sha256', item => delete item.runtime.assets['win32-arm64'].sha256],
+    ['manifest.runtime.assets.win32-arm64', item => delete item.runtime.assets['win32-arm64'].executable],
+    ['manifest.runtime.assets.win32-arm64.archive', item => item.runtime.assets['win32-arm64'].archive = 'rar'],
+    ['manifest.runtime.attestation', item => item.runtime.attestation = 'other-owner/test-app'],
+    ['manifest.source.type', item => item.source = { type: 'local', path: '/tmp/fixture' }],
+    ['manifest.source.type', item => item.source = { type: 'url', url: 'https://fixture.invalid/release.tar.gz', sha256: digest }],
+    ['unsupported placeholder {binary}', item => item.run.start.argv = ['{binary}']],
   ]) {
     const changed = structuredClone(manifest);
     mutate(changed);

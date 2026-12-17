@@ -337,6 +337,7 @@ function Settings({ h, d, onSaved }) {
     <div class="set-row"><div><div class="l">Agent tools</div><div class="d"><span class="mono">${d.toolPrefix}_*</span> · ${d.tools} tools · ${d.publisher}</div></div>
       <div class="ctl"><${Chip} tone=${h.mcp === 'ok' ? 'ok' : h.mcp === 'failing' ? 'bad' : ''}>${h.mcp === 'ok' ? 'Working' : h.mcp === 'failing' ? 'Failing' : 'Off'}<//></div></div>
     <${NetworkRow} net=${d.permissions?.network} />
+    ${d.permissions?.systemNotes?.map(note => html`<div class="set-row" key=${note}><div><div class="l">System network helper</div><div class="d">${note}</div></div><div class="ctl"></div></div>`)}
     ${d.permissions?.inspect?.length > 0 && html`<div class="set-row"><div><div class="l">Looks at</div><div class="d">${d.permissions.inspect.map((a) => ({ ssh: 'SSH key folder', browsers: 'browser extensions', wallets: 'wallet folders', 'env-files': '.env files', startup: 'startup items' })[a] || a).join(' · ')}</div></div><div class="ctl"></div></div>`}
     <div class="set-row"><div><div class="l">Remove ${h.name}</div><div class="d">Your agent uninstalls it. The data folder and its keys stay.</div></div>
       <div class="ctl"><button class="btn sm danger" onClick=${uninstall}><${Icon} name="copy" cls="ic-sm" />Copy prompt</button></div></div>

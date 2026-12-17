@@ -383,14 +383,15 @@ test('generic panel data, tabs and live action confirmations pass through the pa
 
 test('the install sheet accepts owner consent for the exact scanned and reviewed release', async t => {
   const page = await activateFixture(t);
-  const { manifest, ref } = await stageFixture(page);
+  const { manifest, ref } = await stageFixture(page, undefined, { permissions: { system: ['network'] } });
   const event = await eventReader(page);
   const agent = await connectAgent(page.paths, 'Review fixture');
   page.cleanup.push(() => agent.close());
 
   const planned = await call(agent, 'hub_install_plan', { ref });
   assert.equal(planned.isError, undefined, planned.content[0].text);
-  const { stagingId } = planned.structuredContent;
+  const { stagingId, systemNotes } = planned.structuredContent;
+  assert.match(systemNotes?.[0], /system network helper.*administrator approval/);
   const route = '/api/installs/' + stagingId;
   const confirm = options => api(page, route + '/confirm', { method: 'POST', data: options });
   await event('install', item => item.stagingId === stagingId && item.step === 'scan');
@@ -406,6 +407,7 @@ test('the install sheet accepts owner consent for the exact scanned and reviewed
   assert.equal(reviewed.isError, undefined, reviewed.content[0].text);
   const ready = await ok(page, route);
   assert.equal(ready.ready, true);
+  assert.deepEqual(ready.permissions.systemNotes, systemNotes);
   assert.equal(ready.review.agent, 'Review fixture');
   assert.equal((await confirm({ userConfirmed: true })).status, 409);
   const unapproved = await call(agent, 'hub_confirm_install', { stagingId, acceptWarnings: true });
@@ -422,6 +424,7 @@ test('the install sheet accepts owner consent for the exact scanned and reviewed
   }
   const installed = await ok(page, '/api/app/' + manifest.id);
   assert.equal(installed.running, true);
+  assert.deepEqual(installed.permissions.systemNotes, systemNotes);
   assert.equal((await ok(page, route)).step, 'done');
 });
 

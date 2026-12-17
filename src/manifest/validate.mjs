@@ -4,6 +4,7 @@ import { networkHost, networkJsonPath, releaseNetworkPath } from './network.mjs'
 import { validRange } from './semver.mjs';
 import { pythonRange } from './python-range.mjs';
 import { keyPathTemplate } from './key-path.mjs';
+import { hasSystemNetwork } from './system.mjs';
 
 const schemas = new Map([
   [1, JSON.parse(readFileSync(new URL('../../schema/agenthub.v1.schema.json', import.meta.url)))],
@@ -141,11 +142,9 @@ export function validateManifest(manifest, options = {}) {
       (projects.length && manifest.runtime.install === 'none'))) {
       errors.push('manifest.runtime.npmProjects must name up to eight release folders outside node_modules and use npm-ci.');
     }
-    if (runtime === 'binary') {
-      if (typeof manifest.runtime.attestation === 'string' &&
-          manifest.runtime.attestation.toLowerCase() !== manifest.source?.repo?.toLowerCase?.()) {
-        errors.push('manifest.runtime.attestation must name the tagged source repository.');
-      }
+    if ((runtime === 'node' || runtime === 'binary') && typeof manifest.runtime?.attestation === 'string' &&
+        manifest.runtime.attestation.toLowerCase() !== manifest.source?.repo?.toLowerCase?.()) {
+      errors.push('manifest.runtime.attestation must name the tagged source repository.');
     }
     if (runtime === 'python' && !pythonRange(manifest.runtime.python)) {
       errors.push('manifest.runtime.python must be a valid Python version range.');
@@ -176,6 +175,7 @@ export function validateManifest(manifest, options = {}) {
         errors.push('manifest.permissions.inspect cannot be combined with p2p, web or listed network hosts: name each host.');
       }
       if (manifest.permissions.money === true) errors.push('manifest.permissions.inspect cannot be combined with money.');
+      if (hasSystemNetwork(manifest.permissions)) errors.push('manifest.permissions.inspect cannot be combined with permissions.system.');
     }
     if (Array.isArray(manifest.features)) {
       const ids = new Set();

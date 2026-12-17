@@ -358,3 +358,109 @@ test('the inspect permission turns declared private-location reads into notes; u
   assert.ok(validateManifest({ ...base, permissions: { money: true, inspect: ['wallets'] } }).errors.some(e => e.includes('money')));
   assert.ok(validateManifest({ ...base, permissions: { inspect: ['keychain'] } }).errors.length > 0);
 });
+
+test('the scan reports administrator prompts and system services on Windows, macOS and Linux', async t => {
+  const lines = [
+    "shell32.ShellExecuteW(0, \"runas\", helper, null, null, 1);",
+    "spawn('pwsh', ['Start-Process', 'helper.exe', '-Verb', 'RunAs']);",
+    "spawn('C:\\\\Windows\\\\System32\\\\sc.exe', ['create', 'helper']);",
+    'New-Service -Name Helper -BinaryPathName helper.exe',
+    `spawn('osascript', ['-e', 'do shell script "fixture" with administrator privileges']);`,
+    "spawn('/bin/launchctl', ['bootstrap', 'system', '/Library/LaunchDaemons/helper.plist']);",
+    "writeFile('/Library/LaunchDaemons/helper.plist', contents);",
+    'cp fixture.plist /Library/LaunchDaemons/helper.plist',
+    "copyFile('fixture.plist', '/Library/LaunchDaemons/helper.plist');",
+    "open('/Library/LaunchDaemons/helper.plist', 'w');",
+    'pkexec helper',
+    "spawn('/usr/bin/sudo', ['helper']);",
+    "spawn('systemctl', ['--system', 'enable', '--now', 'helper.service']);",
+    'setcap cap_net_admin+ep helper',
+  ];
+  const ordinary = [
+    "spawn('pwsh', ['Start-Process', 'helper.exe', '-ArgumentList', 'runas']);",
+    "spawn('sc.exe', ['query', 'helper']);",
+    "spawn('osascript', ['-e', 'display dialog \"hello\"']);",
+    'systemctl --user enable helper.service',
+    'systemctl enable --global helper.service',
+    'systemctl status helper.service',
+    "readFile('/Library/LaunchDaemons/helper.plist');",
+    "writeFile('~/Library/LaunchDaemons/helper.plist', contents);",
+    'cp /Library/LaunchDaemons/helper.plist backup.plist',
+    '// sudo helper',
+  ];
+  const code = [...lines, ...ordinary].join('\n');
+  for (const [permissions, rule, severity] of [
+    [{}, 'SEC-SYSTEM-UNDECLARED', 'warn'],
+    [{ system: ['network'] }, 'SEC-SYSTEM-DECLARED', 'info'],
+  ]) {
+    const report = await scannedFixture(t, { code, edit: manifest => { manifest.permissions = permissions; } });
+    const findings = report.findings.filter(item => item.rule === rule && item.file === 'index.mjs');
+    assert.deepEqual(findings.map(({ line, severity }) => [line, severity]), lines.map((_, i) => [i + 1, severity]), JSON.stringify(findings));
+    assert.equal(report.findings.filter(({ rule, file }) => rule === 'SEC-PERSISTENCE' && file === 'index.mjs')
+      .some(({ line }) => line <= lines.length), false);
+    assert.equal(report.findings.some(item => item.rule === 'SEC-SYSTEM-DECLARED' && item.file === 'agenthub.json'), Boolean(permissions.system));
+  }
+});
+
+test('system findings cover manifest commands, scripts outside the Node trace and lifecycle commands', async t => {
+  const report = await scannedFixture(t, {
+    edit: manifest => { manifest.install = { checks: [{ argv: ['pwsh', 'Start-Process', 'helper', '-Verb', 'RunAs'] }] }; },
+    packages: [['', { name: 'fixture-app', scripts: { postinstall: 'sudo helper' } }]],
+    extra: dir => writeFile(join(dir, 'setup.ps1'), 'New-Service -Name Helper'),
+  });
+  const findings = report.findings.filter(item => item.rule === 'SEC-SYSTEM-UNDECLARED');
+  assert.deepEqual(findings.map(({ file, severity }) => [file, severity]), [
+    ['agenthub.json', 'warn'], ['package.json', 'warn'], ['setup.ps1', 'warn'],
+  ]);
+  assert.equal(findings.find(item => item.file === 'setup.ps1').runtime, 'unknown');
+  const summary = summarizeScan({ ...report, status: 'warn', findings });
+  assert.match(summary.tellUser, /administrator rights or install a system service/);
+});
+
+test('declaring a network helper leaves other persistence and unsafe shell findings in place', async t => {
+  const report = await scannedFixture(t, {
+    code: `${childImport}exec('launchctl bootstrap system /Library/LaunchDaemons/helper.plist; crontab -e');\n` +
+      "copyFile('/Library/LaunchDaemons/other.plist', '/Library/LaunchDaemons/helper.plist');",
+    edit: manifest => { manifest.permissions = { system: ['network'] }; },
+  });
+  for (const rule of ['SEC-PERSISTENCE', 'SEC-SHELL']) {
+    assert.ok(report.findings.some(item => item.rule === rule && item.severity === 'fail'), rule);
+  }
+  assert.ok(report.findings.some(item => item.rule === 'SEC-SYSTEM-DECLARED' && item.file === 'index.mjs'));
+  assert.ok(report.findings.some(item => item.rule === 'SEC-PERSISTENCE' && item.line === 3));
+});
+
+test('system commands and service paths can span several source lines', async t => {
+  const code = [
+    childImport.trim(),
+    "spawn('sc.exe',",
+    "  ['create', 'helper']);",
+    "spawn('launchctl', ['bootstrap',",
+    "  'system',",
+    "  '/Library/LaunchDaemons/helper.plist']);",
+    'writeFile(',
+    "  '/Library/LaunchDaemons/second.plist', contents);",
+  ].join('\n');
+  const report = await scannedFixture(t, { code });
+  assert.deepEqual(report.findings.filter(item => item.rule === 'SEC-SYSTEM-UNDECLARED').map(item => item.line), [2, 4, 7]);
+  assert.ok(report.findings.every(item => item.rule !== 'SEC-PERSISTENCE'));
+});
+
+test('only an exact process path explains a native network helper', async t => {
+  for (const [permissions, expected] of [
+    [{ processes: ['{app}/helpers/vpn'] }, 'SEC-BINARY'],
+    [{ system: ['network'], processes: ['vpn'] }, 'SEC-BINARY'],
+    [{ system: ['network'], processes: ['{app}/helpers/vpn'] }, 'SEC-SYSTEM-DECLARED'],
+  ]) {
+    const report = await scannedFixture(t, {
+      edit: manifest => { manifest.permissions = permissions; },
+      extra: async dir => {
+        await mkdir(join(dir, 'helpers'));
+        await writeFile(join(dir, 'helpers/vpn'), Buffer.from([0x7f, 0x45, 0x4c, 0x46]), { mode: 0o600 });
+        await writeFile(join(dir, 'other.node'), Buffer.from([0, 1]));
+      },
+    });
+    assert.deepEqual(report.findings.filter(item => item.file === 'helpers/vpn').map(item => item.rule), [expected]);
+    assert.ok(report.findings.some(item => item.file === 'other.node' && item.rule === 'SEC-BINARY'));
+  }
+});

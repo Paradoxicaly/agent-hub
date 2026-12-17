@@ -1,5 +1,6 @@
 import { PUBLIC_WEB, PUBLIC_WEB_NOTE } from '../manifest/network.mjs';
 import { INSPECT_NOTE } from '../manifest/inspect.mjs';
+import { hasSystemNetwork, SYSTEM_NETWORK_NOTE } from '../manifest/system.mjs';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -9,12 +10,12 @@ import { requireManifest } from '../manifest/validate.mjs';
 import { checkCompatibility, HubCompatibilityError, unmetHubRequirement } from '../manifest/compatibility.mjs';
 import { satisfiesNodeRange } from '../manifest/node-range.mjs';
 import { compareVersions } from '../manifest/semver.mjs';
-import { binaryAsset, stageBinary } from '../runtime/binary.mjs';
+import { ASSET_UNAVAILABLE_NOTE, BINARY_DIR, binaryAsset, stageBinary } from '../runtime/binary.mjs';
 import { installContainer, removeContainer, selectContainerEngine } from '../runtime/container.mjs';
 import { selectNode } from '../runtime/node.mjs';
 import { installPython, planPython } from '../runtime/python.mjs';
 import { findTool, pythonCandidates } from '../runtime/tools.mjs';
-import { runtimeReview } from '../instructions.mjs';
+import { nativeAssetReview, runtimeReview } from '../instructions.mjs';
 import { ensureHome } from '../paths.mjs';
 import { createKeychain, missingSecrets, missingSecretsMessage } from '../secrets/keychain.mjs';
 import { OFFICIAL_ID_MESSAGE, revokedMessage, SourceStore } from '../sources/index.mjs';
@@ -68,6 +69,11 @@ function setupView(manifest) {
 
 async function exists(path) {
   try { return await lstat(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+async function assetTreeHash(app) {
+  const directory = join(app, BINARY_DIR);
+  if (await exists(directory)) return (await treeSnapshot(directory)).treeHash;
 }
 
 function manifestDiff(before, after) {
@@ -298,7 +304,8 @@ export class InstallService {
       throw new Error('Update the Node.js used to launch AgentHub to ' + manifest.runtime.node + ' first.');
     }
     const type = manifest.runtime?.type ?? 'node';
-    const asset = type === 'binary' ? binaryAsset(manifest) : undefined;
+    const nodeAssets = type === 'node' && Boolean(manifest.runtime?.assets);
+    const asset = binaryAsset(manifest);
     const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
     const { active, state: installedState } = hub ? {} : await this.#active(manifest.id);
     const retry = active?.failedInstall && manifest.version === active.version;
@@ -329,14 +336,20 @@ export class InstallService {
         installed = await installDependencies(staged.dir, manifest, {
           execute: this.execute, node, npmCache, fetch: this.fetch, gitDependencies,
         });
-      } else if (type === 'binary') {
+      } else if (type === 'python') {
+        runtime.pythonSetup = await planPython(staged.dir, manifest, runtimeTools);
+      } else if (type === 'container') {
+        runtime.containerEngine = await selectContainerEngine(this.execute, this.toolFinder);
+      }
+      if (nodeAssets && await exists(join(staged.dir, BINARY_DIR))) {
+        throw new Error(`The ${BINARY_DIR} directory is reserved for staged release assets.`);
+      }
+      if (asset) {
         runtimeNotes = await stageBinary(manifest, asset, staged.dir, {
           ...runtimeTools, root, fetch: this.fetch, archiveLimits: this.archiveLimits,
         });
-      } else if (type === 'python') {
-        runtime.pythonSetup = await planPython(staged.dir, manifest, runtimeTools);
-      } else {
-        runtime.containerEngine = await selectContainerEngine(this.execute, this.toolFinder);
+      } else if (nodeAssets) {
+        runtimeNotes = [ASSET_UNAVAILABLE_NOTE];
       }
       const { treeHash, files } = await treeSnapshot(staged.dir);
       const nativeFiles = hub ? undefined : await collectNativeFiles(staged.dir);
@@ -353,15 +366,20 @@ export class InstallService {
       };
       writeJsonAtomic(join(root, 'pending.json'), record);
       const publisherKeyChanged = publisherChanged(active, manifest);
+      const systemNetwork = hasSystemNetwork(manifest.permissions);
       return {
         stagingId, manifest, trust, ...trustLabel(trust), sourceId: release.sourceId, stagingPath: staged.dir,
         files: files.filter(file => !file.includes('node_modules/')),
         installScripts: packages.filter(pkg => pkg.events.length).map(({ pkg, file, events }) => ({ name: pkg.name, file, events })),
         ...(hub ? { kind: 'hub', verified: true, message: 'Verified the signed AgentHub release. Ask the user to confirm the update.' }
-          : { reviewChecklist: [CHECKLIST[0], ...runtimeReview[type], ...CHECKLIST.slice(1)] }),
+          : { reviewChecklist: [CHECKLIST[0], ...runtimeReview[type],
+            ...(nodeAssets ? ['For the Node release asset, ' + nativeAssetReview] : []), ...CHECKLIST.slice(1, -1),
+            ...(systemNetwork ? ['Check that the helper only administers networking and that elevation requires the user’s operating-system approval.'] : []),
+            CHECKLIST.at(-1)] }),
         permissions: manifest.permissions ?? {}, publisherKeyChanged, gitDependencies,
         ...(manifest.permissions?.network?.includes(PUBLIC_WEB) && { networkNotes: [PUBLIC_WEB_NOTE] }),
         ...(manifest.permissions?.inspect?.length && { inspectNotes: [INSPECT_NOTE(manifest.permissions.inspect)] }),
+        ...(systemNetwork && { systemNotes: [SYSTEM_NETWORK_NOTE] }),
         ...(plannedVars && { dataFolder: plannedVars.data }),
         ...(runtimeNotes.length && { runtimeNotes }),
         ...setupView(manifest),
@@ -393,13 +411,13 @@ export class InstallService {
       }
       const { active, state } = await this.#active(stage.manifest.id);
       const otherData = Object.entries(state.apps).filter(([id]) => id !== stage.manifest.id).map(([, entry]) => entry.data);
+      const nativeFiles = stage.nativeFiles ?? await collectNativeFiles(stage.dir);
       const result = applyKnownFindings(await scanRelease(stage.dir, stage.manifest, {
         fetch: this.fetch, now: this.now, offline: this.offline, previousDir: active?.app, otherData,
         gitDependencies: stage.gitDependencies,
-        selectedLock: stage.pythonSetup?.lockfile, runtimeNotes: stage.runtimeNotes,
+        selectedLock: stage.pythonSetup?.lockfile, runtimeNotes: stage.runtimeNotes, nativeFiles,
       }), stage.knownFindings);
       await this.#unchanged(stage);
-      const nativeFiles = stage.nativeFiles ?? await collectNativeFiles(stage.dir);
       const report = { stagingId, treeHash, ...result, trust: stage.trust, nativeFiles };
       writeJsonAtomic(scanPath, report);
       return summarizeScan(report);
@@ -570,6 +588,13 @@ export class InstallService {
   async #activate(stage, active, options) {
     const manifest = stage.manifest;
     const type = manifest.runtime?.type ?? 'node';
+    const nodeAssets = type === 'node' && Boolean(manifest.runtime?.assets);
+    const reviewedAssetHash = nodeAssets ? await assetTreeHash(stage.dir) : undefined;
+    const verifyAssetTree = async directory => {
+      if (nodeAssets && await assetTreeHash(directory) !== reviewedAssetHash) {
+        throw new Error('The staged release asset changed during installation.');
+      }
+    };
     const { id, version } = manifest;
     const appRoot = join(this.paths.apps, id);
     const app = join(appRoot, version);
@@ -598,6 +623,7 @@ export class InstallService {
       const npmCache = join(stage.root, 'npm-cache');
       if (type === 'node') {
         await runApprovedScripts(stage.dir, manifest, { execute: this.execute, installed: stage.installed, node, npmCache });
+        await verifyAssetTree(stage.dir);
       } else if (type === 'container') {
         await installContainer(release, this.execute);
       }
@@ -621,6 +647,7 @@ export class InstallService {
       if (active) writeJsonAtomic(this.#releaseFile(id, active.version), active);
       if (!moved) await move();
       await runInstallChecks(release, vars, { execute: this.execute });
+      await verifyAssetTree(app);
       release.nativeFiles = await collectNativeFiles(app);
       if (stage.trust === 'reviewed') requireReviewedNativeFiles(release.nativeFiles, stage.reviewed?.nativeFiles);
       selected = true;
@@ -633,6 +660,7 @@ export class InstallService {
       await this.#start(id);
       await runInstallChecks(release, vars, { execute: this.execute, afterStart: true });
       await this.#health(id);
+      await verifyAssetTree(app);
       const finalNativeFiles = await collectNativeFiles(app);
       if (stage.trust === 'reviewed') requireReviewedNativeFiles(finalNativeFiles, stage.reviewed?.nativeFiles);
       if (JSON.stringify(release.nativeFiles) !== JSON.stringify(finalNativeFiles)) {

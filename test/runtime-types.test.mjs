@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { crc32, deflateRawSync } from 'node:zlib';
 import { appProxyEnvironment } from '../src/proxy-env.mjs';
 import { binaryAsset, binaryExecutable } from '../src/runtime/binary.mjs';
 import { containerKeyCommand } from '../src/runtime/container.mjs';
@@ -10,7 +9,7 @@ import { venvPython } from '../src/runtime/python.mjs';
 import { prepareCommand } from '../src/supervisor/runtime.mjs';
 import { createRedactor } from '../src/secrets/redact.mjs';
 import { sha256 } from '../src/sources/signatures.mjs';
-import { emptyLock, tarFixture } from './helpers/fixtures.mjs';
+import { emptyLock, tarFixture, zipFixture } from './helpers/fixtures.mjs';
 import {
   assetFile, checkLifecycle, confirmRuntime, externalRelease, lifecycle, platformAsset, result, runtimeFixture,
 } from './helpers/runtime-fixtures.mjs';
@@ -155,44 +154,13 @@ test('missing platform files, bad hashes and failed attestations stop binary pla
   assert.throws(() => binaryAsset(manifest, 'openbsd', 'x64'), /openbsd-x64/);
 });
 
-function zipFixture(name, bytes, { directory = false, symlink = false } = {}) {
-  const filename = Buffer.from(name);
-  const compressed = deflateRawSync(bytes);
-  const local = Buffer.alloc(30);
-  const central = Buffer.alloc(46);
-  const end = Buffer.alloc(22);
-  const checksum = crc32(bytes);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(8, 8);
-  local.writeUInt32LE(checksum, 14);
-  local.writeUInt32LE(compressed.length, 18);
-  local.writeUInt32LE(bytes.length, 22);
-  local.writeUInt16LE(filename.length, 26);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(0x314, 4);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(8, 10);
-  central.writeUInt32LE(checksum, 16);
-  central.writeUInt32LE(compressed.length, 20);
-  central.writeUInt32LE(bytes.length, 24);
-  central.writeUInt16LE(filename.length, 28);
-  central.writeUInt32LE(((symlink ? 0o120777 : directory ? 0o040755 : 0o100644) * 65536) >>> 0, 38);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(central.length + filename.length, 12);
-  end.writeUInt32LE(local.length + filename.length + compressed.length, 16);
-  return Buffer.concat([local, filename, compressed, central, filename, end]);
-}
-
 test('binary archive installs use the declared executable and refuse paths and ZIP links outside the contract', async t => {
   const contents = Buffer.from('#!/bin/sh\nexit 0\n');
   for (const [type, bytes, reject] of [
     ['tar.gz', tarFixture([{ path: 'bin/program', contents }])],
-    ['zip', zipFixture('bin/program', contents)],
-    ['zip', zipFixture('../program', contents), /unsafe path/],
-    ['zip', zipFixture('bin/program', Buffer.from('/foreign'), { symlink: true }), /unsupported feature/],
+    ['zip', zipFixture([{ path: 'bin/program', contents }])],
+    ['zip', zipFixture([{ path: '../program', contents }]), /unsafe path/],
+    ['zip', zipFixture([{ path: 'bin/program', contents: '/foreign', symlink: true }]), /unsupported feature/],
   ]) await t.test(type + (reject ? ' rejected' : ' extracted'), async t => {
     const external = binaryRelease(bytes, { file: 'fixture.' + type, archive: type, executable: 'bin/program' });
     const { service, paths } = await runtimeFixture(t, external);

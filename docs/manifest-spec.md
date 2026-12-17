@@ -131,21 +131,34 @@ account for any separate data needed to use a restored key, such as an encrypted
 - `runtime.npmProjects`: optional list of up to eight independent npm project folders inside the release. The hub
   installs the root project and each listed folder from its own `package.json` and `package-lock.json`. Use npm's
   `workspaces` for packages that share the root lockfile. DEX declares `["peer"]`.
+- `runtime.assets` and `runtime.attestation` are optional for a Node app that ships a native helper. Use the same
+  GitHub source, platform keys, checksums and archive format described under **Binary**. Attestation requires an
+  asset map. If the current platform has no entry, the Node app can still install and the plan says
+  “The native helper is not available on this platform.” Keep lifecycle and MCP commands on the Node entry point.
+  App code can look for the helper at its declared path under `{app}/.agenthub-bin` and handle its absence.
+  That directory is reserved for AgentHub and must be absent from the source archive.
+- Set `compatibility.agentHub` to `">=0.2.49"` for Node releases using these fields. AgentHub 0.2.26 through
+  0.2.48 silently ignore Node assets and attestation. The version requirement keeps the listing visible on those
+  hubs and asks the user to update before installing.
 
 #### Binary
 
 - `runtime.assets` maps supported platforms to a GitHub release asset. Supported keys are `darwin-arm64`,
-  `darwin-x64`, `linux-x64`, `linux-arm64` and `win32-x64`. List the platforms the release supports.
-  Each platform has a `file` (exact release asset name) and `sha256` (64 hex digits).
+  `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64` and `win32-arm64`. Each platform has a `file` (exact
+  release asset name) and `sha256` (64 hex digits). Binary apps require an entry for the current platform.
+  AgentHub 0.2.26 through 0.2.48 reject a binary manifest containing `win32-arm64` during validation.
 - For a packaged asset, set `archive` to `"tar.gz"` or `"zip"` and set `executable` to the path inside it.
-  For a single program, declare `file` and `sha256`. The hub verifies the selected asset, stages it under
-  `{app}/.agenthub-bin`, and makes the selected program executable. Commands can refer to it as `{binary}`.
+  For a single program, declare `file` and `sha256`. The hub verifies the selected asset, stages the full archive
+  contents or single program under `{app}/.agenthub-bin`, and makes the selected program executable. Companion files
+  such as DLLs stay alongside the executable. Assets are limited to a 200 MiB download, 50,000 archive entries and
+  unpacked paths, and 1 GiB unpacked. Binary apps can refer to the executable as `{binary}`.
 - `runtime.attestation` optionally names `owner/repo` and matches `source.repo`. The hub calls
   `gh attestation verify <file> --repo <repo>` on the original asset. Failure stops the plan. If `gh` is unavailable,
   the plan and scan include an informational note.
 - Use a GitHub `source` with the exact tag and source archive checksum. The agent reads that tag and compares the build
-  with the declared asset. The scanner sends crates.io entries in `Cargo.lock` and Go module versions in `go.sum`
-  from the source archive to OSV and reports unknown reachability.
+  with the declared asset for both binary and Node apps. The scanner sends crates.io entries in `Cargo.lock` and
+  Go module versions in `go.sum` from the source archive to OSV and reports unknown reachability for those dependencies.
+  Node apps still receive the usual npm checks.
 
 #### Python
 
@@ -319,6 +332,31 @@ is a finding.
 - `permissions.installScripts`: lifecycle scripts it needs after the review, e.g. `["sodium-native"]`.
   Name the npm package declaring each hook, including the root of an additional npm project and each pinned
   GitHub dependency that needs a hook.
+- `permissions.system` (AgentHub 0.2.49): an optional list of distinct system helper kinds. Omit it if the app
+  has no system helper. The only supported kind is `["network"]`. The app may install a system service that creates
+  a virtual network adapter and changes routes and DNS after the person approves the operating system's administrator
+  prompt. AgentHub shows this note at install confirmation, in the app's Settings and in the agent's install or update plan.
+
+  > Can install a system network helper (asks for administrator approval) to send all of this computer’s traffic through the app.
+
+  The declaration is compatible with `permissions.network` including `"p2p"`, `permissions.money`, and the ordinary
+  file, process and install-script permissions. Those permissions still apply. A manifest that declares both
+  `permissions.system` and a nonempty `permissions.inspect` is invalid.
+
+  The scan records `SEC-SYSTEM-DECLARED` as information and asks the reviewer to check the helper's scope and its
+  administrator prompt. It flags undeclared elevation or system-service installation as a warning (`SEC-SYSTEM-UNDECLARED`).
+  The agent must review the warning and a person installing a community or reviewed release must accept it explicitly.
+  Verified releases require a clean scan. Other scan rules still apply. Static matches provide file and line evidence for review.
+
+  List the exact release-relative path to each shipped native helper in `permissions.processes`, for example
+  `["{app}/.agenthub-bin/tracvpn-helper", "{app}/.agenthub-bin/tracvpn-helper.exe"]` for release assets.
+  With the system declaration, the scan lists the helper files on this platform as declared helpers.
+  Other native binaries without an existing binary runtime or package declaration still generate `SEC-BINARY`.
+
+  Releases that offer this helper should declare `"compatibility": { "agentHub": ">=0.2.49" }`. AgentHub 0.2.26 through
+  0.2.48 silently accepts the new permission key and omits the note and dedicated scan findings. The compatibility range
+  keeps the release discoverable and asks the person to update AgentHub before installation, with an update offer when
+  available. To support those older hubs, keep an older-compatible release whose code has no helper installation path.
 
 ### Panels
 

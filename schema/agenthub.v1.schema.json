@@ -42,7 +42,7 @@
     "if": {
       "type": "object",
       "required": ["runtime"],
-      "properties": { "runtime": { "type": "object", "required": ["type"], "properties": { "type": { "const": "binary" } } } }
+      "properties": { "runtime": { "type": "object", "required": ["assets"] } }
     },
     "then": {
       "type": "object",
@@ -181,6 +181,8 @@
           "type": "object",
           "properties": {
             "type": { "const": "node" },
+            "assets": { "$ref": "#/$defs/releaseAssets" },
+            "attestation": { "$ref": "#/$defs/githubRepo" },
             "node": { "type": "string", "minLength": 1 },
             "install": { "enum": ["npm-ci", "none"] },
             "npmProjects": {
@@ -193,7 +195,9 @@
                 "maxLength": 256
               }
             }
-          }
+          },
+          "if": { "type": "object", "required": ["attestation"] },
+          "then": { "type": "object", "required": ["assets"] }
         },
         {
           "type": "object",
@@ -201,39 +205,7 @@
           "properties": {
             "type": { "const": "binary" },
             "attestation": { "$ref": "#/$defs/githubRepo" },
-            "assets": {
-              "type": "object",
-              "minProperties": 1,
-              "propertyNames": { "enum": ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"] },
-              "additionalProperties": {
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "required": ["file", "sha256"],
-                    "properties": {
-                      "file": { "$ref": "#/$defs/assetName" },
-                      "sha256": { "$ref": "#/$defs/digest" }
-                    },
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "required": ["file", "sha256", "archive", "executable"],
-                    "properties": {
-                      "file": { "$ref": "#/$defs/assetName" },
-                      "sha256": { "$ref": "#/$defs/digest" },
-                      "archive": { "enum": ["tar.gz", "zip"] },
-                      "executable": {
-                        "type": "string",
-                        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
-                        "maxLength": 512
-                      }
-                    },
-                    "additionalProperties": false
-                  }
-                ]
-              }
-            }
+            "assets": { "$ref": "#/$defs/releaseAssets" }
           },
           "additionalProperties": false
         },
@@ -653,6 +625,12 @@
           },
           "uniqueItems": true,
           "maxItems": 5
+        },
+        "system": {
+          "type": "array",
+          "items": { "enum": ["network"] },
+          "minItems": 1,
+          "uniqueItems": true
         }
       }
     },
@@ -886,6 +864,39 @@
     "githubRepo": {
       "type": "string",
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]*/(?!\\.{1,2}$)[a-zA-Z0-9_.-]+$"
+    },
+    "releaseAssets": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64"] },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["file", "sha256"],
+            "properties": {
+              "file": { "$ref": "#/$defs/assetName" },
+              "sha256": { "$ref": "#/$defs/digest" }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["file", "sha256", "archive", "executable"],
+            "properties": {
+              "file": { "$ref": "#/$defs/assetName" },
+              "sha256": { "$ref": "#/$defs/digest" },
+              "archive": { "enum": ["tar.gz", "zip"] },
+              "executable": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
+                "maxLength": 512
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
     },
     "assetName": {
       "type": "string",

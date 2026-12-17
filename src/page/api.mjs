@@ -16,6 +16,7 @@ import { createIcons } from './icons.mjs';
 import { releaseNetworkHosts } from '../security/network.mjs';
 import { body, httpError, json, object } from './server.mjs';
 import { featureViews, setFeature } from '../manifest/features.mjs';
+import { systemPermissionView } from '../manifest/system.mjs';
 import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView, dashboardAllow, homeNumberPanel,
   toolNumber } from './views.mjs';
 
@@ -174,7 +175,10 @@ export function createPageApi({
     const current = state.read().apps[id];
     return { ...summary(current?.manifest.version === entry.manifest.version ? current : entry, process, available.find(item => item.id === id)), description: description ?? '',
       publisher: publisher?.name ?? '', toolPrefix: manifest.toolPrefix ?? id.replaceAll('-', ''), tools, dataDir: data,
-      settings: settingsView(entry), secrets, permissions: { network: networkView(entry), money: permissions?.money ?? false, inspect: Array.isArray(permissions?.inspect) ? permissions.inspect : [] },
+      settings: settingsView(entry), secrets, permissions: {
+        network: networkView(entry), money: permissions?.money ?? false, inspect: Array.isArray(permissions?.inspect) ? permissions.inspect : [],
+        ...systemPermissionView(permissions),
+      },
       status, panels, dashboardUrl: process.running && manifest.dashboard ? dashboard.navigationLink(entry, origin) : undefined,
       dashboardAllow: dashboardAllow(manifest), logsTail: logsView(logs), approvals: approvals.list().filter(item => item.appId === id) };
   }

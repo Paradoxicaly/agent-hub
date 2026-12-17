@@ -1,3 +1,7 @@
+import { ASSET_UNAVAILABLE_NOTE } from '../runtime/binary.mjs';
+
+const UNDECLARED_SYSTEM_SEVERITY = 'warn';
+
 export const RULES = Object.freeze({
   'SEC-LOCK-MISSING': ['fail', 'A lockfile is required to review the exact dependency versions.'],
   'SEC-LOCK-INVALID': ['fail', 'The lockfile could not be read.'],
@@ -5,6 +9,7 @@ export const RULES = Object.freeze({
   'SEC-SOURCE-LOCK-INVALID': ['warn', 'A lockfile in the image source could not be read.'],
   'SEC-SOURCE-LOCKS-ABSENT': ['info', 'No readable dependency lockfiles were found in the source archive.'],
   'SEC-BINARY-ASSET': ['info', 'The manifest pins the platform asset checksum. Reachability is unknown for prebuilt binaries.'],
+  'SEC-ASSET-UNAVAILABLE': ['info', ASSET_UNAVAILABLE_NOTE],
   'SEC-ATTESTATION-SKIPPED': ['info', 'GitHub build attestation was skipped because gh is unavailable.'],
   'SEC-LOCK-URL': ['warn', 'This dependency comes from a Git, HTTP or local file source.'],
   'SEC-OSV-MALWARE': ['fail', 'OSV lists this dependency version as malicious.'],
@@ -33,9 +38,11 @@ export const RULES = Object.freeze({
   'SEC-OBFUSCATION': ['warn', 'The code contains encoded JavaScript or appears to be packed.'],
   'SEC-PERSISTENCE': ['fail', 'The code accesses an operating system or shell startup location.'],
   'SEC-INSPECT-DECLARED': ['info', 'The code looks at a private location that the app declares in its inspect permission.'],
+  'SEC-SYSTEM-DECLARED': ['info', 'The app declares a system network helper. Check that the privileged code only administers networking and requires the user’s operating-system approval.'],
+  'SEC-SYSTEM-UNDECLARED': [UNDECLARED_SYSTEM_SEVERITY, 'The code may request administrator rights or install a system service without a system network helper declaration.'],
   'SEC-NETWORK': ['warn', 'This network destination is missing from the manifest permissions.'],
   'SEC-NETWORK-DATA': ['warn', 'A network permission could not read any hosts from the stated data file.'],
-  'SEC-BINARY': ['warn', 'A native binary is present outside a package approved for install scripts.'],
+  'SEC-BINARY': ['warn', 'The release contains a native binary the manifest does not explain.'],
   'SEC-WRITE-OUTSIDE': ['warn', 'The code writes to a location outside the declared data or file paths.'],
   'SEC-PROCESS': ['warn', 'This program is missing from the manifest process permissions.'],
   'SEC-MONEY-TOOLS': ['fail', 'An app that can move funds must identify its money tools.'],

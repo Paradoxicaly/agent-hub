@@ -24,7 +24,7 @@ function readEmbeddedManifest(dir) {
 
 function completeBuildDigests(embedded, manifest) {
   const runtime = embedded.runtime;
-  if (runtime?.type === 'binary' && manifest.runtime?.type === 'binary' && runtime.assets &&
+  if (manifest.runtime?.assets && runtime?.assets &&
       typeof runtime.assets === 'object' && !Array.isArray(runtime.assets)) {
     const assets = Object.fromEntries(Object.entries(runtime.assets).map(([platform, asset]) => [
       platform, asset && typeof asset === 'object' && !Array.isArray(asset) && !Object.hasOwn(asset, 'sha256')

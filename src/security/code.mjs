@@ -1,7 +1,8 @@
 import { basename, extname } from 'node:path';
 import { PUBLIC_WEB, networkHost, publicWebHost } from '../manifest/network.mjs';
+import { inspectSystemLine, systemRule, systemStatement } from './system.mjs';
 
-const SOURCE = /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|py|rb|pl|json|html|vue|svelte)$/i;
+const SOURCE = /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|py|rb|pl|json|html|vue|svelte|ps1|bat|cmd|applescript|command|go|rs|c|cc|cpp|cs|swift|m|mm)$/i;
 const JAVASCRIPT = /\.(?:[cm]?[jt]sx?|html|vue|svelte)$/i;
 const FILE_IO = /\b(?:[A-Za-z]*File(?:Sync)?|readdir(?:Sync)?|createReadStream|open(?:Sync)?|readlink(?:Sync)?|stat(?:Sync)?|access(?:Sync)?|glob(?:Sync)?|read_text|read_bytes)\s*\(/;
 const WRITE = /\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream|mkdir(?:Sync)?|chmod(?:Sync)?|write_text|write_bytes|symlink(?:Sync)?)\s*\(\s*(.+)/;
@@ -102,10 +103,12 @@ export function inspectCode(file, text, manifest, add, otherData = [], extension
   const child = /['"\x60](?:node:)?child_process['"\x60]/.test(text);
   const shellCommand = child ? shellBindings(text) : null;
   const downloaded = DOWNLOAD.test(text);
-  const shell = /\.(?:sh|bash|zsh)$/i.test(file) || /^#![^\n]*\b(?:ba|z|da|fi)?sh\b/.test(text);
+  const shell = /\.(?:sh|bash|zsh|fish|command)$/i.test(file) || /^#![^\n]*\b(?:ba|z|da|fi)?sh\b/.test(text);
   const js = !shell && (extensionlessNode || JAVASCRIPT.test(file) || /^#![^\n]*\bnode\b/.test(text));
   const filesystem = FILE_IO.test(text) || writes || (shell && /^\s*(?:cat|head|tail|cp|tar|grep|find|ls)\s/m.test(text));
   const hostFindings = new Set();
+  const system = systemRule(manifest.permissions);
+  const systemPersistence = new Map();
   const testFile = /(?:^|\/)(?:test|tests|fixtures|__tests__)(?:\/|$)|\.(?:test|spec)\.[^.]+$/.test(file);
   let comment = false;
   let networkIndent = -1;
@@ -137,7 +140,15 @@ export function inspectCode(file, text, manifest, add, otherData = [], extension
       }
     }
     if (KEYCHAIN.test(line)) emit('SEC-KEYCHAIN-READ');
-    if (PERSISTENCE.test(line) && (filesystem || child || shell || /setLoginItemSettings/.test(line))) {
+    const statement = systemStatement(lines, index);
+    const { operations, persistence } = inspectSystemLine(statement);
+    for (const operation of operations) emit(system, operation + ': ' + statement);
+    if (persistence !== statement) {
+      for (const [offset, masked] of persistence.split('\n').entries()) {
+        if (masked !== lines[index + offset].trim()) systemPersistence.set(index + offset, masked);
+      }
+    }
+    if (PERSISTENCE.test(systemPersistence.get(index) ?? line) && (filesystem || child || shell || /setLoginItemSettings/.test(line))) {
       emit('SEC-PERSISTENCE');
     }
     if (SHELL_LITERAL.test(line)) emit('SEC-DOWNLOAD-EXEC');

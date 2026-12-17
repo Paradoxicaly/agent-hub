@@ -132,7 +132,7 @@ function emptyLock(name, version) {
   return JSON.stringify({ name, version, lockfileVersion: 3, packages: { '': { name, version } } });
 }
 
-export async function stageFixture(page, name = 'Page fixture', { secrets } = {}) {
+export async function stageFixture(page, name = 'Page fixture', { secrets, permissions } = {}) {
   const directory = join(page.home, 'release');
   await cp(app, directory, { recursive: true });
   const manifestPath = join(directory, 'agenthub.json');
@@ -142,6 +142,7 @@ export async function stageFixture(page, name = 'Page fixture', { secrets } = {}
   manifest.toolPrefix = 'pagefixture';
   manifest.paths = { data: join(page.paths.data, manifest.id) };
   if (secrets) manifest.secrets = secrets;
+  if (permissions) manifest.permissions = { ...manifest.permissions, ...permissions };
   await writeFile(manifestPath, JSON.stringify(manifest));
   await writeFile(join(directory, 'package-lock.json'), emptyLock(manifest.id, manifest.version));
   return { manifest, ref: 'local:' + directory };

@@ -53,6 +53,20 @@ test('validator reports the field for malformed manifest values', () => {
   }
 });
 
+test('system network permission validates strictly and allows ordinary app permissions', () => {
+  const permissions = { system: ['network'], network: ['p2p', 'web'], money: true, moneyTools: ['pay'],
+    processes: ['helpers/vpn'], installScripts: ['fixture'], files: ['{app}'] };
+  const manifest = fixtureManifest({ type: 'url', url: 'https://fixture.invalid/release.tar.gz', sha256: 'f'.repeat(64) }, { permissions });
+  assert.deepEqual(validateManifest(manifest), { ok: true, errors: [] });
+  for (const system of ['network', null, [], {}, [false], ['Network'], ['other'], ['network', 'network'], ['network', 'other']]) {
+    const result = validateManifest({ ...manifest, permissions: { ...permissions, system } });
+    assert.equal(result.ok, false, JSON.stringify(system));
+    assert.ok(result.errors.some(error => error.includes('manifest.permissions.system')), JSON.stringify(system));
+  }
+  const result = validateManifest({ ...manifest, permissions: { system: ['network'], inspect: ['startup'] } });
+  assert.deepEqual(result.errors, ['manifest.permissions.inspect cannot be combined with permissions.system.']);
+});
+
 test('semver orders prereleases and handles compatibility ranges', () => {
   assert.ok(compareVersions('1.2.0-rc.9', '1.2.0-rc.11') < 0);
   assert.ok(compareVersions('1.2.0-rc.11', '1.2.0+build') < 0);

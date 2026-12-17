@@ -26,12 +26,14 @@ export function scanSummaryText(summary) {
 }
 
 // What the agent tells the user: a stop is explained in full; everything else is one line, never a reason to worry.
-function tellUser(counts, known) {
+function tellUser(counts, known, systemWarning) {
   if (counts.fail) return 'Stop: ' + counts.fail + ' blocking issue(s) in code this app runs. Explain each in plain words. It cannot be installed.';
   const notes = counts.warn + counts.info;
   if (!notes) return 'Say in one line that the check found nothing to report.';
+  const detail = systemWarning ? ' Explain that the app may request administrator rights or install a system service without declaring it.'
+    : ' Do not list them unless the user asks.';
   return 'Say in one line that the check found ' + notes + ' note(s) with no blocking issue' +
-    (known ? ' (' + known + ' already explained by the publisher)' : '') + '. Do not list them unless the user asks.';
+    (known ? ' (' + known + ' already explained by the publisher)' : '') + '.' + detail;
 }
 
 export function summarizeScan({ stagingId, status, findings, trust, nativeFiles }) {
@@ -66,7 +68,8 @@ export function summarizeScan({ stagingId, status, findings, trust, nativeFiles 
     return group;
   });
   const known = findings.filter(item => item.known).length;
-  const result = { stagingId, status, level: counts.fail ? 'stop' : 'go', counts, known, tellUser: tellUser(counts, known), groups,
+  const result = { stagingId, status, level: counts.fail ? 'stop' : 'go', counts, known,
+    tellUser: tellUser(counts, known, byRule.has('warn/SEC-SYSTEM-UNDECLARED')), groups,
     ...(trust && { trust, ...trustLabel(trust) }) };
   if (nativeFiles) {
     const files = Object.entries(nativeFiles);

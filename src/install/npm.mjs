@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { run } from '../exec.mjs';
 import { appProxyEnvironment, proxyCredentials, proxyEnvironment } from '../proxy-env.mjs';
 import { createRedactor } from '../secrets/redact.mjs';
+import { BINARY_DIR } from '../runtime/binary.mjs';
 import { gitPin, stageGitDependencies } from './git-dependencies.mjs';
 import { inside, readReleaseJson, safeLink, walkTree } from './tree.mjs';
 
@@ -264,7 +265,9 @@ export async function installDependencies(directory, manifest, {
 export async function packageInventory(directory, manifest = {}) {
   const roots = new Set(npmProjectPaths(manifest).map(path => posix.join(path, 'package.json')));
   const entries = [];
-  for await (const { file, path, stat } of walkTree(directory, { skip: (_, name) => name === '.git' })) {
+  for await (const { file, path, stat } of walkTree(directory, {
+    skip: (file, name) => name === '.git' || (manifest.runtime?.assets && file === BINARY_DIR),
+  })) {
     const top = roots.has(file);
     const link = stat.isSymbolicLink() && /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^./][^/]*$/.test(file);
     if (!link && (file.split('/').at(-1) !== 'package.json' || stat.isDirectory() ||

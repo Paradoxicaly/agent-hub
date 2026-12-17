@@ -113,8 +113,9 @@ function Permissions({ p }) {
     <div><${Icon} name="coin" cls=${'ic-sm' + (p.money ? ' money' : '')} /><span class=${p.money ? 'money' : ''}>${p.money ? 'Can move funds. You approve each time.' : 'Cannot move funds'}</span></div>
     ${p.devices?.length > 0 && html`<div><${Icon} name="globe" cls="ic-sm" /><span>Its page can ask to use your ${DEVICE_WORDS(p.devices)}</span></div>`}
     ${p.inspect?.length > 0 && html`<div><${Icon} name="file" cls="ic-sm" /><span>Looks at ${INSPECT_LIST(p.inspect)}. It reads there only to check your computer.</span></div>`}
+    ${p.systemNotes?.map(note => html`<div key=${note}><${Icon} name="globe" cls="ic-sm" /><span>${note}</span></div>`)}
     ${p.installScripts?.length > 0 && html`<div><${Icon} name="file" cls="ic-sm" /><span>Runs an install script for ${p.installScripts.join(', ')}</span></div>`}
-    <div><${Icon} name="folder" cls="ic-sm" /><span>${p.files?.length ? 'Writes to ' + p.files.join(', ') : 'Writes only to its own data folder'}</span></div>
+    ${(!p.systemNotes?.length || p.files?.length > 0) && html`<div><${Icon} name="folder" cls="ic-sm" /><span>${p.files?.length ? 'Writes to ' + p.files.join(', ') : 'Writes only to its own data folder'}</span></div>`}
   </div>`;
 }
 
@@ -221,6 +222,7 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
             <p class="note"><${Icon} name="info" cls="ic-sm" /><span>Paste it to your agent yourself, or send it to the hub's inbox. Your agent reads the inbox when you tell it to, or by itself if it supports AgentHub notifications.</span></p></div>`}
         ${at === 1 && html`<div class="sd">Downloading the pinned release and checking its signature…</div>`}
         ${at >= 2 && html`<div class="sd">${s.fetch?.summary}</div>`}
+        ${s?.runtimeNotes?.map(note => html`<div class="sd" key=${note}>${note}</div>`)}
       <//>
       <${Step} n="2" state=${scanState} title="Hub scan" end=${s?.scan?.packages ? plural(s.scan.packages, 'package') : ''}>
         ${scanState === 'now' && html`<div class="sd">Checking packages, install scripts, hosts and file access. Nothing runs yet.</div>`}

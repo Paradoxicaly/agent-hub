@@ -1,8 +1,10 @@
 import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, extname, join, relative, resolve } from 'node:path';
 import { packageInventory } from '../install/npm.mjs';
+import { collectNativeFiles, ownNativeFiles } from '../install/native-files.mjs';
 import { inside, safeLink, walkTree } from '../install/tree.mjs';
-import { BINARY_DIR } from '../runtime/binary.mjs';
+import { hasSystemNetwork } from '../manifest/system.mjs';
+import { BINARY_DIR, binaryAsset } from '../runtime/binary.mjs';
 import { isBinary, isSource, inspectCode } from './code.mjs';
 import { npmLockfiles } from './lockfile.mjs';
 import { releaseNetworkHosts } from './network.mjs';
@@ -10,6 +12,7 @@ import { scanOnline } from './online.mjs';
 import { lifecycleCommands, manifestCommands, nodeInline, traceRuntime } from './reachability.mjs';
 import { finding, RULES } from './rules.mjs';
 import { runtimeLockPackages } from './runtime-locks.mjs';
+import { inspectSystemLine, systemRule } from './system.mjs';
 import { similarPackage } from './top-npm.mjs';
 
 export { RULES };
@@ -105,8 +108,12 @@ function inspectManifest(manifest, add, otherData) {
   if (manifest.permissions?.money && !manifest.permissions.moneyTools?.length) {
     add('SEC-MONEY-TOOLS', VIRTUAL_MANIFEST, 1, 'permissions.money is enabled');
   }
+  const rule = systemRule(manifest.permissions);
+  if (hasSystemNetwork(manifest.permissions)) add(rule, VIRTUAL_MANIFEST, 1, 'permissions.system: network');
   for (const [name, argv] of manifestCommands(manifest)) {
     if (!argv?.length) continue;
+    const { operations } = inspectSystemLine(argv.map(arg => JSON.stringify(arg)).join(' '));
+    for (const operation of operations) add(rule, VIRTUAL_MANIFEST, 1, name + ': ' + operation);
     const command = basename(argv[0]);
     if (/^(?:ba|z|da|fi)?sh$|^(?:cmd|powershell)(?:\.exe)?$/i.test(command) &&
         argv.slice(1).some(arg => /^-(?:[a-z]*c|command|encodedcommand)$|^\/c$/i.test(arg))) {
@@ -143,21 +150,30 @@ function sortFindings(a, b) {
 
 export async function scan(directory, manifest, {
   offline = false, fetch = globalThis.fetch, now = Date.now, previousDir, otherData = [], reachabilityLimits, gitDependencies = [],
-  selectedLock, runtimeNotes = [],
+  selectedLock, runtimeNotes = [], nativeFiles,
 } = {}) {
   directory = await realpath(directory);
   const type = manifest.runtime?.type ?? 'node';
+  const nodeAssets = type === 'node' && Boolean(manifest.runtime?.assets);
+  const stagedAsset = type === 'binary' || (nodeAssets && Boolean(binaryAsset(manifest)));
+  const fromAsset = file => stagedAsset && file.startsWith(BINARY_DIR + '/');
   const findings = new Map();
   function add(rule, file, line, evidence, runtime) {
-    const item = finding(rule, file, line, evidence, type === 'node' ? runtime : 'unknown');
+    // Platform helpers can run outside the Node load trace, including as operating-system services.
+    const unknown = type !== 'node' || fromAsset(file) || runtime === false && rule === 'SEC-SYSTEM-UNDECLARED';
+    const item = finding(rule, file, line, evidence, unknown ? 'unknown' : runtime);
     findings.set(JSON.stringify([item.rule, item.file, item.line, item.evidence]), item);
   }
+  const addUnknown = (rule, file, line, evidence) => add(rule, file, line, evidence, 'unknown');
   const network = releaseNetworkHosts(directory, manifest.permissions?.network, add);
   const scanManifest = { ...manifest, permissions: { ...manifest.permissions, network } };
   inspectManifest(scanManifest, add, otherData);
-  if (type === 'binary') {
-    add('SEC-BINARY-ASSET', VIRTUAL_MANIFEST, 1, '');
-    if (runtimeNotes.length) add('SEC-ATTESTATION-SKIPPED', VIRTUAL_MANIFEST, 1, '');
+  const systemNetwork = hasSystemNetwork(manifest.permissions);
+  if (stagedAsset) {
+    addUnknown('SEC-BINARY-ASSET', VIRTUAL_MANIFEST, 1, '');
+    if (runtimeNotes.length) addUnknown('SEC-ATTESTATION-SKIPPED', VIRTUAL_MANIFEST, 1, '');
+  } else if (nodeAssets) {
+    add('SEC-ASSET-UNAVAILABLE', VIRTUAL_MANIFEST, 1, '');
   }
   let inventory = [];
   try { if (type === 'node') inventory = await packageInventory(directory, manifest); }
@@ -199,12 +215,20 @@ export async function scan(directory, manifest, {
     }
   } catch { add('SEC-SCAN-INPUT', '.', 1, 'Could not finish listing the release'); }
 
+  try { nativeFiles ??= await collectNativeFiles(directory); }
+  catch { add('SEC-SCAN-INPUT', '.', 1, 'Could not inventory native files'); }
+  const ownBinaries = ownNativeFiles(nativeFiles);
+  const processes = new Set(manifest.permissions?.processes ?? []);
+
+  const lockPaths = [...files.keys(), ...aliases.keys()];
   if (type !== 'node') {
     if (type === 'python') {
       selectedLock ??= manifest.runtime.lockfile ?? (files.has('uv.lock') || aliases.has('uv.lock') ? 'uv.lock' : 'requirements.txt');
     }
-    packages = runtimeLockPackages(directory, manifest, [...files.keys(), ...aliases.keys()], add, selectedLock);
+    packages = runtimeLockPackages(directory, manifest, lockPaths, add, selectedLock);
   }
+  const nativePackages = nodeAssets ? runtimeLockPackages(directory, manifest, lockPaths, addUnknown) : [];
+  const nativeLocks = new Set(nativePackages.map(pkg => pkg.lockfile));
   let reach = { runtime: new Set(), dynamic: [], opaque: new Set(), limited: false };
   try {
     if (type === 'node') {
@@ -225,22 +249,25 @@ export async function scan(directory, manifest, {
   for (const [file, stat] of files) {
     const path = join(directory, file);
     const traced = reach.runtime.has(file);
-    const runtime = type !== 'node' || incomplete || traced;
+    const runtime = type !== 'node' || fromAsset(file) || incomplete || traced;
     const dependency = file.includes('node_modules/');
     const inspectable = runtime || entryFiles.has(path) || !dependency;
     const extension = extname(file).toLowerCase();
     const extensionless = traced && !extension;
-    const source = (isSource(file) || extensionless || type !== 'node' && /\.(?:go|rs)$/.test(extension)) && inspectable;
+    const source = (isSource(file) || extensionless) && inspectable;
     const binary = /\.(?:node|dll|so|dylib|exe)$/.test(extension) || (stat.mode & 0o111) !== 0;
-    if (!source && !binary) continue;
+    const inventoried = Object.hasOwn(nativeFiles ?? {}, file);
+    if (!source && !binary && !inventoried) continue;
     try {
       const prefix = await readPrefix(path, Math.min(stat.size, source ? SOURCE_LIMIT : 512));
       const script = inspectable && !source && prefix.subarray(0, 2).toString() === '#!';
       const data = script && stat.size > prefix.length ? await readPrefix(path, Math.min(stat.size, SOURCE_LIMIT)) : prefix;
       const name = indexed.get(file.match(DEP_LOCATION)?.[1])?.pkg.name;
-      const declaredAsset = type === 'binary' && file.startsWith(BINARY_DIR + '/');
-      if (binary && isBinary(file, stat, data) && !declaredAsset && !allowedScripts.has(name)) {
-        add('SEC-BINARY', file, 1, name ? 'Native binary from ' + name : 'Native executable or module');
+      if ((inventoried || binary && isBinary(file, stat, data)) && !allowedScripts.has(name)) {
+        const namedHelper = systemNetwork && Object.hasOwn(ownBinaries, file) &&
+          (processes.has('{app}/' + file) || processes.has('./' + file) || processes.has(file));
+        if (namedHelper) add('SEC-SYSTEM-DECLARED', file, 1, 'Native helper named in permissions.processes');
+        else if (!fromAsset(file)) add('SEC-BINARY', file, 1, name ? 'Native binary from ' + name : 'Native executable or module');
       }
       if ((source || script) && !data.subarray(0, 512).includes(0)) {
         if (stat.size > SOURCE_LIMIT) add('SEC-SCAN-SIZE', file, 1, 'Only the first 768 KiB was inspected', runtime);
@@ -251,9 +278,12 @@ export async function scan(directory, manifest, {
   }
 
   if (offline) add('SEC-SCAN-OFFLINE', type === 'node' ? 'package-lock.json' : packages[0]?.lockfile ?? VIRTUAL_MANIFEST, 1, '');
-  // Only Node releases have a load trace; other runtimes keep advisories at full weight.
-  else await scanOnline(packages, { fetch, now, npmDates: type === 'node',
-    add: type === 'node' ? advisoryAdd(add, packages, reach, incomplete) : add });
+  else {
+    // The Node trace covers npm packages. Native dependencies keep advisories at full weight.
+    const addNpm = type === 'node' ? advisoryAdd(add, packages, reach, incomplete) : add;
+    await scanOnline([...packages, ...nativePackages], { fetch, now, npmDates: type === 'node',
+      add: (rule, file, line, evidence) => (nativeLocks.has(file) ? addUnknown : addNpm)(rule, file, line, evidence) });
+  }
   const ordered = [...findings.values()].sort(sortFindings);
   return { status: ordered.some(item => item.severity === 'fail') ? 'fail' :
     ordered.some(item => item.severity === 'warn') ? 'warn' : 'pass', findings: ordered,

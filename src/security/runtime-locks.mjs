@@ -126,14 +126,15 @@ function goPackages(text, file) {
 }
 
 export function runtimeLockPackages(directory, manifest, files, add, selectedLock) {
-  const type = manifest.runtime.type;
+  const type = manifest.runtime?.type ?? 'node';
   const packages = [];
   let locks = 0;
   for (const file of files) {
     if (file.startsWith(BINARY_DIR + '/')) continue;
+    if (type === 'node' && file.split('/').includes('node_modules')) continue;
     if (type === 'python' && file !== selectedLock) continue;
     const name = basename(file);
-    if (type === 'binary' && !['Cargo.lock', 'go.sum'].includes(name)) continue;
+    if ((type === 'binary' || type === 'node') && !['Cargo.lock', 'go.sum'].includes(name)) continue;
     const skipped = () => add('SEC-LOCK-PARTIAL', file, 1, 'A dependency outside the public ecosystem was skipped.');
     const readers = {
       'Cargo.lock': text => cargoPackages(text, file, skipped),

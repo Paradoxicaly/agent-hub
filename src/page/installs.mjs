@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { systemPermissionView } from '../manifest/system.mjs';
 import { readJson, writeJsonAtomic } from '../state.mjs';
 import { inside } from '../install/tree.mjs';
 import { npmPackages, readLockfile } from '../security/lockfile.mjs';
@@ -94,10 +95,12 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
       step: step ?? (scanning ? 'scan' : failed ? 'failed' : ready ? 'confirm' : scan ? 'review' : 'scan'),
       manifest: { ...Object.fromEntries(summary.map(key => [key, manifest[key]])), publisher: manifest.publisher?.name },
       fetch: { status: 'done', summary: trust === 'verified' ? 'Signature and checksum verified.' : 'Release files staged for review.' },
+      ...(stage.pending.runtimeNotes?.length && { runtimeNotes: stage.pending.runtimeNotes }),
       permissions: {
         network: permissions.network ?? [], secrets: (manifest.secrets ?? []).map(({ label }) => label),
         money: permissions.money ?? false, moneyTools: permissions.moneyTools ?? [], files: permissions.files ?? [],
         installScripts: permissions.installScripts ?? [], inspect: Array.isArray(permissions.inspect) ? permissions.inspect : [],
+        ...systemPermissionView(permissions),
         devices: dashboardAllow(manifest).filter(feature => ['microphone', 'camera', 'display-capture'].includes(feature)),
       },
       requiredSecrets: (manifest.secrets ?? []).filter(item => item.required).map(({ env, label }) => ({ env, label: label ?? env })),
