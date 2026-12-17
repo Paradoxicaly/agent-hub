@@ -31,11 +31,31 @@ export function AppView({ id, tab }) {
   const hub = useStore((s) => s.hub);
   const approvalsAll = useStore((s) => s.approvals);
   const h = hub?.apps.find((x) => x.id === id);
-  const [d, setD] = useState(null);
+  const [got, setD] = useState(null);
+  // Right after a switch the view renders once more with the app it left; its details never count for this one.
+  const d = got && got.id === id ? got : null;
   const [err, setErr] = useState(null);
   const last = useRef(0);
-
-  const load = () => api.get(`/api/app/${id}`).then((x) => { setD(x); setErr(null); }).catch((e) => setErr(e));
+  // The view stays mounted when the person opens another app. An answer for the app they left must not land here:
+  // it would draw that app's dashboard under this app's name (a slow app's answers came back after every switch).
+  // One request per app at a time; a change while it runs loads once more when it is back.
+  const shown = useRef(id);
+  shown.current = id;
+  const asking = useRef(null);
+  const load = () => {
+    const want = id;
+    if (asking.current?.id === want) { asking.current.again = true; return; }
+    const ask = { id: want, again: false };
+    asking.current = ask;
+    api.get(`/api/app/${want}`)
+      .then((x) => { if (shown.current === want) { setD(x); setErr(null); } })
+      .catch((e) => { if (shown.current === want) setErr(e); })
+      .finally(() => {
+        if (asking.current !== ask) return;
+        asking.current = null;
+        if (ask.again && shown.current === want) load();
+      });
+  };
   useEffect(() => { setD(null); load(); }, [id]);
   // Follow live state at most every 2.5 s; a change inside the window loads once at its end, so the last state lands.
   const trail = useRef(null);
@@ -45,7 +65,7 @@ export function AppView({ id, tab }) {
     if (wait <= 0) { last.current = Date.now(); load(); return; }
     if (!trail.current) trail.current = setTimeout(() => { trail.current = null; last.current = Date.now(); load(); }, wait);
   }, [hub]);
-  useEffect(() => () => clearTimeout(trail.current), [id]);
+  useEffect(() => () => { clearTimeout(trail.current); trail.current = null; }, [id]);
   const detailTick = useStore((s) => s.detailTick);
   useEffect(() => { if (detailTick) { last.current = Date.now(); load(); } }, [detailTick]);
 

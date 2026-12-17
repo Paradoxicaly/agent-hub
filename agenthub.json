@@ -3,7 +3,7 @@
   "id": "agent-hub",
   "kind": "hub",
   "name": "AgentHub",
-  "version": "0.2.50",
+  "version": "0.2.51",
   "description": "Run and operate agent apps from one place, with the agent you already use.",
   "publisher": { "name": "Trac Systems" },
   "homepage": "https://github.com/Trac-Systems/agent-hub",
@@ -11,7 +11,7 @@
   "source": {
     "type": "github",
     "repo": "Trac-Systems/agent-hub",
-    "tag": "v0.2.50",
+    "tag": "v0.2.51",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": { "node": ">=22.13", "install": "npm-ci" },
