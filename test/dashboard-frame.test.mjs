@@ -34,3 +34,25 @@ test('dashboard.allow: only listed browser features reach the frame, and the man
   assert.equal(frameAllow([]), undefined);
   assert.equal(frameAllow(['usb']), undefined);
 });
+
+test('a dashboard link whose app was uninstalled returns the unavailable 404 instead of a TypeError', async () => {
+  const origin = 'http://127.0.0.1:4317';
+  const fetch = async () => new Response(null, { headers: { 'content-security-policy': `frame-ancestors 'self' ${origin}` } });
+  const supervisor = { dashboard: async () => ({ url: 'http://127.0.0.1:7421/auth?t=x' }) };
+  let current = {
+    app: 'agent-hub-demo',
+    data: { port: 7421 },
+    manifest: { id: 'demo', dashboard: { url: 'http://127.0.0.1:7421/' } },
+  };
+  const dashboard = createDashboard({ supervisor, entryFor: () => current, fetch });
+  const link = dashboard.navigationLink(current, origin);
+  const path = new URL(link).pathname;
+  const req = { method: 'GET', headers: {} };
+  let status;
+  const res = { writeHead: code => { status = code; }, end: () => {}, removeHeader: () => {}, setHeader: () => {} };
+  await dashboard.navigate(req, res, path, origin);
+  assert.equal(status, 303);
+  current = undefined;
+  await assert.rejects(dashboard.navigate(req, res, path, origin),
+    err => err.status === 404 && err.message === 'Open the dashboard from the AgentHub page.');
+});

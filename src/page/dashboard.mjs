@@ -61,7 +61,7 @@ export function createDashboard({ supervisor, entryFor, fetch }) {
     if (req.method !== 'GET' || !link || link.expires <= Date.now() ||
         !timingSafeEqual(Buffer.from(match[2]), Buffer.from(link.ticket))) throw unavailable();
     const entry = entryFor(match[1]);
-    if (link.configuration !== JSON.stringify([entry.app, entry.data, entry.manifest.dashboard, origin])) throw unavailable();
+    if (!entry || link.configuration !== JSON.stringify([entry.app, entry.data, entry.manifest.dashboard, origin])) throw unavailable();
     const target = await ownerLink(match[1], origin);
     if (req.headers['sec-fetch-dest'] === 'iframe' && !target.frameable) {
       res.removeHeader('X-Frame-Options');
