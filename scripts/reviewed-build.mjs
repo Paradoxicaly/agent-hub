@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { stageRelease } from '../src/install/archive.mjs';
-import { collectNativeFiles, ownNativeFiles, requireReviewedNativeFiles } from '../src/install/native-files.mjs';
+import { collectNativeFiles, requireReviewedNativeFiles, reviewedNativeFiles } from '../src/install/native-files.mjs';
 import { GitHubReleases } from '../src/sources/github.mjs';
 import { METADATA_LIMIT } from '../src/sources/http.mjs';
 import { BUNDLED_REGISTRY, PINNED_TRAC_KEY, verifyRegistryIndex } from '../src/sources/registry.mjs';
@@ -86,7 +86,7 @@ export async function buildReviewedList({ reviewedDir, outputDir, indexFile = jo
       const staged = await stageRelease(candidate, join(scratch, 'release'), { fetch, archiveLimits });
       const nativeFiles = await collectNativeFiles(staged.dir);
       if (entry.nativeFiles !== undefined) requireReviewedNativeFiles(nativeFiles, entry.nativeFiles);
-      apps.push({ ...entry, nativeFiles: ownNativeFiles(nativeFiles) });
+      apps.push({ ...entry, nativeFiles: reviewedNativeFiles(nativeFiles) });
     } finally { await rm(scratch, { recursive: true, force: true }); }
   }
   const bytes = Buffer.from(JSON.stringify({ version: 1, generatedAt, apps, revoked }, null, 2) + '\n');

@@ -141,7 +141,7 @@ export function inspectCode(file, text, manifest, add, otherData = [], extension
     }
     if (KEYCHAIN.test(line)) emit('SEC-KEYCHAIN-READ');
     const statement = systemStatement(lines, index);
-    const { operations, persistence } = inspectSystemLine(statement);
+    const { operations, persistence } = inspectSystemLine(statement, { declared: system === 'SEC-SYSTEM-DECLARED' });
     for (const operation of operations) emit(system, operation + ': ' + statement);
     if (persistence !== statement) {
       for (const [offset, masked] of persistence.split('\n').entries()) {

@@ -430,6 +430,27 @@ test('declaring a network helper leaves other persistence and unsafe shell findi
   assert.ok(report.findings.some(item => item.rule === 'SEC-PERSISTENCE' && item.line === 3));
 });
 
+test('a declared helper may name its system service file in a constant; undeclared apps still fail', async t => {
+  const rust = [
+    'use std::fs;',
+    'const REGISTRATION: &str = "/Library/LaunchDaemons/network.example.helper.plist";',
+    'pub(crate) static OTHER: &str = "/Library/LaunchDaemons/other.helper.plist";',
+    'fn register(body: &[u8]) -> std::io::Result<()> { OpenOptions::new().write(true).create(true).open(REGISTRATION)?.write_all(body) }',
+    'const AGENT: &str = "/Users/me/Library/LaunchAgents/example.plist";',
+  ].join('\n');
+  for (const [permissions, constantRule] of [[{ system: ['network'] }, 'SEC-SYSTEM-DECLARED'], [{}, 'SEC-PERSISTENCE']]) {
+    const report = await scannedFixture(t, {
+      edit: manifest => { manifest.permissions = permissions; },
+      extra: async dir => { await mkdir(join(dir, 'helper')); await writeFile(join(dir, 'helper/unix.rs'), rust); },
+    });
+    const at = line => report.findings.filter(item => item.file === 'helper/unix.rs' && item.line === line).map(item => item.rule);
+    assert.ok(at(2).includes(constantRule), JSON.stringify(at(2)));
+    assert.ok(at(3).includes(constantRule), JSON.stringify(at(3)));
+    if (permissions.system) assert.equal(at(2).includes('SEC-PERSISTENCE'), false);
+    assert.ok(at(5).includes('SEC-PERSISTENCE'), 'a per-user LaunchAgent stays a startup finding');
+  }
+});
+
 test('system commands and service paths can span several source lines', async t => {
   const code = [
     childImport.trim(),

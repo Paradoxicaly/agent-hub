@@ -90,11 +90,17 @@ export async function collectNativeFiles(directory) {
 // lockfile); their exact set can depend on the user's platform. Reviewed by Trac therefore pins the app's OWN native
 // files. Every native file, including dependencies, is still recorded at install and re-checked before each start.
 const DEPENDENCY_DIR = new Set(['node_modules', 'site-packages', 'dist-packages']);
+const BINARY_DIR = '.agenthub-bin'; // runtime/binary.mjs BINARY_DIR (imported there would close an import cycle)
 export const ownNativeFiles = (files = {}) =>
   Object.fromEntries(Object.entries(files).filter(([path]) => !path.split('/').some(part => DEPENDENCY_DIR.has(part))));
 
+// The platform helper AgentHub downloads into BINARY_DIR differs per platform. The release manifest pins its checksum for
+// each platform and the reviewed entry pins that manifest (manifestSha256), so Reviewed by Trac leaves it out.
+export const reviewedNativeFiles = (files = {}) =>
+  Object.fromEntries(Object.entries(ownNativeFiles(files)).filter(([path]) => !path.startsWith(BINARY_DIR + '/')));
+
 export function requireReviewedNativeFiles(allActual, allExpected = {}) {
-  const actual = ownNativeFiles(allActual), expected = ownNativeFiles(allExpected);
+  const actual = reviewedNativeFiles(allActual), expected = reviewedNativeFiles(allExpected);
   const extra = Object.keys(actual).find(path => !Object.hasOwn(expected, path));
   const missing = Object.keys(expected).find(path => !Object.hasOwn(actual, path));
   const changed = Object.keys(expected).find(path => Object.hasOwn(actual, path) && actual[path] !== expected[path]);

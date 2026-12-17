@@ -304,8 +304,8 @@ test('page API, CLI and MCP share agent loop settings and launch with an app-onl
   assert.ok(codex.args.some(arg => arg.includes('default_tools_approval_mode = "approve"')), 'Codex refuses MCP calls under -a never without it');
 });
 
-test('AgentHub 0.2.49 tells agents how to start and schedule an agent loop', async () => {
-  assert.equal(version, '0.2.49');
+test('AgentHub 0.2.50 tells agents how to start and schedule an agent loop', async () => {
+  assert.equal(version, '0.2.50');
   const manifest = JSON.parse(await readFile(new URL('../agenthub.json', import.meta.url)));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url)));
   assert.equal(manifest.version, version);

@@ -48,9 +48,19 @@ export function systemStatement(lines, index) {
   return statement;
 }
 
-export function inspectSystemLine(line) {
+// A declared helper written in a compiled language names its service file in a constant and writes it elsewhere
+// (Rust: `const REGISTRATION: &str = "/Library/LaunchDaemons/x.plist";`). Only a constant holding exactly one plist path
+// in the system daemon folder counts, and only for an app that declares the system network helper.
+const daemonConstant = new RegExp(String.raw`^(?:pub(?:\([\w:]+\))?\s+)?(?:const|static|let|var|final)\b[^=;]*=\s*["'\x60]${daemons}/[\w.-]+\.plist["'\x60]\s*;?$`, 'i');
+
+export function inspectSystemLine(line, { declared = false } = {}) {
   if (!hints.test(line)) return { operations: [], persistence: line };
   const operations = new Set(patterns.filter(([, pattern]) => pattern.test(line)).map(([label]) => label));
+  if (declared && daemonConstant.test(line.trim())) {
+    operations.add('macOS system service file path');
+    const at = line.toLowerCase().indexOf(daemonDirectory.toLowerCase());
+    return { operations, persistence: line.slice(0, at) + blank(daemonDirectory) + line.slice(at + daemonDirectory.length) };
+  }
   for (const enable of line.matchAll(systemctl)) {
     if (!userSystemctl.test(line.slice(enable.index, enable.index + 500).split(/[;|&)]/, 1)[0])) {
       operations.add('Linux system service enable');
