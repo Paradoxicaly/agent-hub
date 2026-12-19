@@ -228,6 +228,32 @@ test('runtime tracing follows manifest commands, workspaces, conditional exports
   assert.ok(result.findings.some(item => item.rule === 'SEC-BINARY' && item.runtime && item.severity === 'warn'));
 });
 
+test('runtime tracing skips browser and React Native export conditions (DEX 0.1.82: an oversized browser bundle stopped the update)', async t => {
+  const unsafe = childImport + "exec('echo fixture');\n";
+  const result = await scannedFixture(t, {
+    code: "import 'iso-crypto';\nimport 'iso-crypto/extra';",
+    packages: [['node_modules/iso-crypto', { name: 'iso-crypto', exports: {
+      '.': { 'react-native': './dist/rn.js', browser: './dist/browser.js', default: './index.js' },
+      './extra': { browser: './dist/extra-browser.js', node: './extra.js' },
+    } }]],
+    extra: async dir => {
+      const pkg = join(dir, 'node_modules/iso-crypto');
+      await Promise.all(['dist', 'test'].map(path => mkdir(join(pkg, path), { recursive: true })));
+      await writeFile(join(pkg, 'index.js'), unsafe);
+      await writeFile(join(pkg, 'extra.js'), '');
+      await writeFile(join(pkg, 'dist/browser.js'), unsafe);
+      await writeFile(join(pkg, 'dist/extra-browser.js'), unsafe);
+      await writeFile(join(pkg, 'dist/rn.js'), '// '.padEnd(800 * 1024, 'x'));
+      await writeFile(join(pkg, 'test/run.js'), unsafe);
+    },
+  });
+  assert.ok(!result.findings.some(item => item.rule === 'SEC-REACHABILITY-LIMIT'), JSON.stringify(result));
+  const shell = Object.fromEntries(result.findings.filter(item => item.rule === 'SEC-SHELL')
+    .map(item => [item.file.replace('node_modules/iso-crypto/', ''), item.severity]));
+  // Unreached dependency files (test/run.js) are not inspected at all; before the fix every one of them was a stop.
+  assert.deepEqual(shell, { 'index.js': 'fail', 'dist/browser.js': 'warn', 'dist/extra-browser.js': 'warn' });
+});
+
 test('a traversal limit is visible and keeps the original severity', async t => {
   const result = await scannedFixture(t, {
     code: "import './next.mjs';",

@@ -19,11 +19,23 @@ function strings(value) {
   return value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 }
 
+// Export and import conditions that never apply to a Node or Bare process. Following them traced browser and
+// React Native bundles: trac-crypto-api 0.1.8 points those conditions at bundles over the inspection limit, the trace
+// became incomplete, and every dependency test and build script counted as runnable (DEX 0.1.82 could not update).
+const FOREIGN_CONDITIONS = new Set(['browser', 'react-native']);
+
+function targets(value) {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(targets);
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, target]) => FOREIGN_CONDITIONS.has(key) ? [] : targets(target));
+}
+
 function entries(pkg) {
   return [
     ...strings(pkg.main ?? './index.js'),
     ...strings(pkg.bin),
-    ...strings(pkg.exports),
+    ...targets(pkg.exports),
   ];
 }
 
@@ -119,7 +131,7 @@ function makeResolver(directory, files, aliases, inventory, expired) {
 
   function mapping(map, key) {
     if (!map || typeof map !== 'object') return [];
-    if (Object.hasOwn(map, key)) return strings(map[key]);
+    if (Object.hasOwn(map, key)) return targets(map[key]);
     const matches = [];
     for (const [pattern, target] of Object.entries(map)) {
       const star = pattern.indexOf('*');
@@ -127,7 +139,7 @@ function makeResolver(directory, files, aliases, inventory, expired) {
       const [prefix, suffix] = [pattern.slice(0, star), pattern.slice(star + 1)];
       if (key.startsWith(prefix) && key.endsWith(suffix) && key.length >= prefix.length + suffix.length) {
         const fill = key.slice(prefix.length, key.length - suffix.length);
-        matches.push(...strings(target).map(value => value.replaceAll('*', fill)));
+        matches.push(...targets(target).map(value => value.replaceAll('*', fill)));
       }
     }
     return matches;
@@ -168,9 +180,9 @@ function makeResolver(directory, files, aliases, inventory, expired) {
     const pkg = packages.get(baseDir);
     const subpath = rest ? './' + rest : '.';
     const hasSubpaths = Object.keys(pkg.exports ?? {}).some(key => key.startsWith('.'));
-    const targets = hasSubpaths ? mapping(pkg.exports, subpath) : rest ? [] : strings(pkg.exports);
+    const found = hasSubpaths ? mapping(pkg.exports, subpath) : rest ? [] : targets(pkg.exports);
     return [...new Set([
-      ...declared(baseDir, targets),
+      ...declared(baseDir, found),
       ...fileAt(rest ? localPath(baseDir, rest) : baseDir),
     ])];
   }

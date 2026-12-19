@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.2.51",
+  "version": "0.2.52",
   "description": "Run and operate agent apps from one place, with the agent you already use.",
   "type": "module",
   "bin": {
