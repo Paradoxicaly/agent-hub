@@ -31,7 +31,8 @@ export function createInbox(paths, changed) {
     state.history = state.history.map(item => {
       if (!selected.has(item.id) || item.delivery !== 'seen') return item;
       updated = true;
-      return { ...item, delivery: 'handled', handledAt };
+      // An owner removal of a request an agent already claimed is a cancellation, not the agent's handling of it.
+      return removePending ? { ...item, delivery: 'removed', removedAt: handledAt } : { ...item, delivery: 'handled', handledAt };
     });
     if (removePending) {
       state.items = state.items.filter(item => {

@@ -50,3 +50,23 @@ test('the inbox refuses new requests at its pending limit and keeps every waitin
   await call('intercom-kempt', '/tasks', { title: 'Now it fits', tool: 'task', args: {} });
   assert.equal(inbox.read().length, PENDING_LIMIT);
 });
+
+test('the page removing a request an agent already claimed records it as removed, never as agent-handled', async t => {
+  const { inbox } = setup(t);
+  const queued = inbox.enqueue({ text: 'queued then removed', appId: null });
+  inbox.remove(queued.id);
+  assert.equal(inbox.read(true).find(item => item.id === queued.id).delivery, 'removed');
+
+  const claimed = inbox.enqueue({ text: 'claimed then removed', appId: null });
+  inbox.take();
+  inbox.remove(claimed.id);
+  const entry = inbox.read(true).find(item => item.id === claimed.id);
+  assert.equal(entry.delivery, 'removed');
+  assert.ok(entry.removedAt);
+  assert.equal(entry.handledAt, undefined);
+
+  const dealt = inbox.enqueue({ text: 'claimed then acknowledged', appId: null });
+  inbox.take();
+  inbox.acknowledge([dealt.id]);
+  assert.equal(inbox.read(true).find(item => item.id === dealt.id).delivery, 'handled', 'an agent acknowledgement is still handled');
+});
